@@ -1,11 +1,10 @@
 /* Motolab AA — Mecánico Virtual (frontend standalone).
-   Consume EXACTAMENTE la API de SPEC.md (base /api).
-   Voz: Web Speech API del propio dispositivo (gratis, sin clave).
+   Plan gratis (15-dic-2026): registro gratis, 10 preguntas al día por
+   persona, respuestas programadas de Cheo (sin gasto para nadie).
    Sin "Angela" en lo que ven los clientes: aquí solo "Motolab AA". */
 "use strict";
 
 const API = "/api";
-const WA_NUMBER = "584227201274"; // 0422-720-1274
 const WA_DISPLAY = "0422-720-1274";
 const TOKEN_KEY = "mv_token";
 const ADMIN_TOKEN_KEY = "mv_admin_token";
@@ -33,23 +32,15 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-/* Formato automático: cédula V-12345678, teléfono 0412-1234567 */
-function formatCedulaInput(input) {
-  const digits = input.value.replace(/\D/g, "").slice(0, 8);
-  input.value = digits ? `V-${digits}` : "";
-}
+/* Formato automático: teléfono 0412-1234567 */
 function formatPhoneInput(input) {
   const digits = input.value.replace(/\D/g, "").slice(0, 11);
   input.value = digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
 }
 function attachFormatters() {
-  for (const id of ["reg-phone", "login-phone", "adm-reg-phone", "adm-pm-phone"]) {
+  for (const id of ["reg-phone", "login-phone", "adm-reg-phone"]) {
     const el = $(id);
     if (el) el.addEventListener("input", () => formatPhoneInput(el));
-  }
-  for (const id of ["pay-cedula", "adm-pm-cedula"]) {
-    const el = $(id);
-    if (el) el.addEventListener("input", () => formatCedulaInput(el));
   }
   // PIN: solo números, máximo 12 (así no puede quedar una letra por error).
   for (const id of ["admin-new-pin", "admin-pin"]) {
@@ -82,27 +73,19 @@ async function api(path, { method = "GET", body, admin = false } = {}) {
 }
 
 /* ---------- estado ---------- */
-let session = null; // {client, state, plan, pagoMovil}
-let stubMode = false;
+let session = null; // {client, state, plan:{free, dailyLimit, remainingToday}}
 let lastQuestion = "";
 let currentCauses = [];
 let causeIndex = 0;
 let sessionTimer = null;
 
-const STATE_LABEL = { none: "Sin plan", pending: "Pago en revisión", active: "Activo", expired: "Vencido" };
-
-function setStubBanner(on) {
-  stubMode = on;
-  if (on) show($("stub-banner")); else hide($("stub-banner"));
-}
-
 function showView(name) {
-  for (const v of ["view-auth", "view-payment", "view-moto", "view-chat", "view-admin"]) hide($(v));
+  for (const v of ["view-auth", "view-moto", "view-chat", "view-admin"]) hide($(v));
   show($(name));
   // La presentación (Cheo) solo se ve antes de entrar al chat o al panel.
   const hero = $("hero");
   if (hero) {
-    if (name === "view-auth" || name === "view-payment" || name === "view-moto") show(hero);
+    if (name === "view-auth" || name === "view-moto") show(hero);
     else hide(hero);
   }
   showError(null);
@@ -131,22 +114,15 @@ function routeByState() {
     return;
   }
   show(logoutBtn);
-  const state = session.state;
-  if (state === "active") {
-    // Paso a paso: sin los datos de la moto no se entra al chat.
-    if (!motoComplete()) {
-      showView("view-moto");
-      return;
-    }
-    showView("view-chat");
-    renderMotoSummary();
-    renderChatStatus();
-    loadHistory();
-  } else {
-    // none (congelado), pending (pago en revisión) o expired: paso del pago
-    showView("view-payment");
-    renderPayment();
+  // Plan gratis: registrado → datos de la moto → chat. Sin paso de pago.
+  if (!motoComplete()) {
+    showView("view-moto");
+    return;
   }
+  showView("view-chat");
+  renderMotoSummary();
+  renderChatStatus();
+  loadHistory();
 }
 
 /* Paso de la moto: los 4 datos tienen que estar para avanzar al chat. */
@@ -164,66 +140,44 @@ function renderMotoSummary() {
     : "Tu moto: sin datos";
 }
 
-function renderPayment() {
-  const st = session?.state;
-  $("expired-note").classList.toggle("hidden", st !== "expired");
-  $("pending-note").classList.toggle("hidden", st !== "pending");
-  const pm = session?.pagoMovil;
-  $("pm-bank").textContent = pm?.bank || "—";
-  $("pm-phone").textContent = pm?.phone || "—";
-  $("pm-cedula").textContent = pm?.cedula || "—";
-  // Si ya hay un pago en revisión, el formulario queda para cargar otro solo si hace falta.
-  $("form-payment").style.display = st === "pending" ? "none" : "";
-}
-
 function renderChatStatus() {
   const c = session?.client || {};
   $("chat-user").textContent = c.username ? `@${c.username} · ${c.phone || ""}` : "—";
   const badge = $("chat-state");
-  badge.textContent = STATE_LABEL[session?.state] || session?.state || "—";
-  badge.className = "badge " + (session?.state === "active" ? "active" : session?.state === "pending" ? "pending" : "frozen");
+  badge.textContent = "Plan gratis";
+  badge.className = "badge active";
   const plan = session?.plan || {};
-  $("chat-plan").textContent = plan.startsAt
-    ? `Plan desde el ${fmtDate(plan.startsAt)} · Activo hasta el ${fmtDate(plan.endsAt)}`
-    : "Sin plan activo";
-  const days = plan.daysLeft;
-  $("chat-days").textContent = typeof days === "number" ? (days > 0 ? `${days} día(s) restantes` : "Vencido") : "";
-  $("chat-days").className = "badge " + (typeof days === "number" && days > 0 ? "ok" : "out");
-  hide($("chat-frozen"));
-  hide($("chat-expired"));
+  const limit = typeof plan.dailyLimit === "number" ? plan.dailyLimit : 10;
+  $("chat-plan").textContent = `${limit} preguntas gratis al día`;
+  const remaining = plan.remainingToday;
+  const daysEl = $("chat-days");
+  if (typeof remaining === "number") {
+    daysEl.textContent = remaining > 0 ? `Te quedan ${remaining} hoy` : "Límite de hoy alcanzado";
+    daysEl.className = "badge " + (remaining > 0 ? "ok" : "out");
+  } else {
+    daysEl.textContent = "";
+    daysEl.className = "badge";
+  }
 }
 
 async function refreshSessionSilently() {
   try {
-    const prev = session?.state;
     await loadSession();
-    // Si está en el panel de administración, no sacarla de ahí: el ruteo
-    // de cliente no debe tapar el panel.
+    // Si está en el panel de administración, no sacarla de ahí.
     const adminEl = $("view-admin");
     if (adminEl && !adminEl.classList.contains("hidden")) return;
     if (!session) { routeByState(); return; }
-    if (prev !== session.state) {
-      routeByState();
-    } else if (session.state === "active") {
-      renderChatStatus();
-    } else {
-      renderPayment();
-    }
+    if (!$("view-chat").classList.contains("hidden")) renderChatStatus();
   } catch { /* sin conexión: se reintenta al minuto siguiente */ }
 }
 
 function startSessionTimer() {
   if (sessionTimer) clearInterval(sessionTimer);
-  sessionTimer = setInterval(refreshSessionSilently, 60_000); // revisión de acceso cada minuto
+  sessionTimer = setInterval(refreshSessionSilently, 60_000);
 }
 
 /* ---------- chat ---------- */
-function waLink(part) {
-  const text = `Hola Motolab AA, me interesa el repuesto ${part.code} — ${part.description || ""}. ¿Me confirma precio y disponibilidad?`;
-  return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(text)}`;
-}
-
-function addMessage({ who, text, greeting = false, causes = null, parts = null, showGuided = false }) {
+function addMessage({ who, text, greeting = false, showGuided = false }) {
   const log = $("chat-log");
   const div = document.createElement("div");
   div.className = `msg ${who === "user" ? "user" : "cheo"}${greeting ? " greeting" : ""}`;
@@ -234,42 +188,6 @@ function addMessage({ who, text, greeting = false, causes = null, parts = null, 
   const body = document.createElement("div");
   body.textContent = text;
   div.appendChild(body);
-
-  if (Array.isArray(causes) && causes.length) {
-    const ul = document.createElement("ul");
-    ul.className = "causes";
-    for (const c of causes) {
-      const li = document.createElement("li");
-      li.textContent = c;
-      ul.appendChild(li);
-    }
-    div.appendChild(ul);
-  }
-  if (Array.isArray(parts) && parts.length) {
-    const wrap = document.createElement("div");
-    wrap.className = "parts";
-    for (const p of parts) {
-      const card = document.createElement("div");
-      card.className = "part-card";
-      const code = document.createElement("span");
-      code.className = "code";
-      code.textContent = p.code;
-      const desc = document.createElement("div");
-      desc.textContent = p.description || "";
-      const price = document.createElement("div");
-      price.className = "price";
-      price.textContent = p.price != null && p.price !== "" ? `$${p.price}` : "Precio a consultar";
-      const wa = document.createElement("a");
-      wa.className = "wa-btn";
-      wa.href = waLink(p);
-      wa.target = "_blank";
-      wa.rel = "noopener";
-      wa.textContent = `WhatsApp ${WA_DISPLAY}`;
-      card.append(code, desc, price, wa);
-      wrap.appendChild(card);
-    }
-    div.appendChild(wrap);
-  }
 
   if (showGuided) {
     const g = document.createElement("div");
@@ -339,18 +257,16 @@ async function ask(message, mode = "question", causeIdx = undefined) {
   if (!message.trim()) return;
   showError(null);
   // Cheo no responde sin los datos de la moto (los 4 datos).
-  if (mode === "question") {
-    if (!motoComplete()) {
-      showError("Primero completa los datos de tu moto, para que Cheo te ayude bien.");
-      showView("view-moto");
-      return;
-    }
+  if (mode === "question" && !motoComplete()) {
+    showError("Primero completa los datos de tu moto, para que Cheo te ayude bien.");
+    showView("view-moto");
+    return;
   }
-  lastQuestion = message;
   if (mode === "question") {
-    addMessage({ who: "user", text: message });
+    lastQuestion = message;
     currentCauses = [];
     causeIndex = 0;
+    addMessage({ who: "user", text: message });
   }
   $("ask-input").value = "";
   renderQuickChips([], false);
@@ -359,32 +275,26 @@ async function ask(message, mode = "question", causeIdx = undefined) {
       method: "POST",
       body: { message, mode, ...(causeIdx !== undefined ? { causeIndex: causeIdx } : {}), ...motoFields() },
     });
-    if (res.stub) setStubBanner(true);
-    if (res.state) {
-      session = { ...session, state: res.state };
-      if (res.state !== "active") { routeByState(); return; }
+    if (res.plan) {
+      session = { ...session, plan: res.plan };
+      renderChatStatus();
     }
     if (res.greeting) {
       addMessage({ who: "cheo", greeting: true, text: "¡Hola! Soy Cheo, el mecánico. ¿En qué te puedo ayudar?" });
     }
-    currentCauses = Array.isArray(res.causes) ? res.causes : [];
-    causeIndex = 0;
+    if (Array.isArray(res.causes) && res.causes.length) {
+      currentCauses = res.causes;
+    }
+    if (mode === "question") causeIndex = 0;
     addMessage({
       who: "cheo",
       text: res.answer || "",
-      causes: currentCauses.length ? currentCauses : null,
-      parts: res.parts || null,
-      showGuided: mode !== "solved",
+      showGuided: mode !== "solved" && !res.limited && currentCauses.length > 0,
     });
     renderQuickChips(FIRST_QUESTIONS, true);
   } catch (e) {
-    if (e.status === 403) {
-      showError("Tu plan no está activo. Completa el pago para seguir preguntando.");
-      await refreshSessionSilently();
-    } else {
-      showError(`No se pudo enviar la pregunta: ${e.message}`);
-      renderQuickChips(FIRST_QUESTIONS, true);
-    }
+    showError(`No se pudo enviar la pregunta: ${e.message}`);
+    renderQuickChips(FIRST_QUESTIONS, true);
   }
 }
 
@@ -393,17 +303,17 @@ async function sendGuided(mode) {
   if (mode === "not-that") {
     // Pasa a la siguiente causa sin repetir las descartadas.
     const next = causeIndex + 1;
-    if (currentCauses.length && next >= currentCauses.length) {
-      addMessage({ who: "user", text: "Ya lo revisé, no es eso" });
+    addMessage({ who: "user", text: "Ya lo revisé, no es eso" });
+    if (!currentCauses.length || next >= currentCauses.length) {
+      currentCauses = [];
       addMessage({
         who: "cheo",
-        text: "Ya descartamos las causas más probables. Lo mejor es que lo revise un mecánico presencial, o escríbenos por WhatsApp al 0422-720-1274 y te ayudamos.",
+        text: `Ya descartamos las causas más probables. Lo mejor es que lo revise un mecánico presencial, o escríbenos por WhatsApp al ${WA_DISPLAY} y te ayudamos.`,
         showGuided: false,
       });
       return;
     }
     causeIndex = next;
-    addMessage({ who: "user", text: "Ya lo revisé, no es eso" });
     await ask(lastQuestion, "not-that", causeIndex);
     return;
   }
@@ -453,7 +363,7 @@ function bindAuth() {
         body: { username: $("reg-username").value.trim(), phone: $("reg-phone").value.trim() },
       });
       localStorage.setItem(TOKEN_KEY, res.token);
-      session = { client: res.client, state: res.state, planEndsAt: res.planEndsAt, plan: res.plan || null };
+      session = { client: res.client, state: res.state, plan: res.plan || null };
       await loadSession();
       routeByState();
     } catch (err) {
@@ -474,37 +384,12 @@ function bindAuth() {
         body: { username: $("login-username").value.trim(), phone: $("login-phone").value.trim() },
       });
       localStorage.setItem(TOKEN_KEY, res.token);
-      session = { client: res.client, state: res.state, planEndsAt: res.planEndsAt, plan: res.plan || null };
+      session = { client: res.client, state: res.state, plan: res.plan || null };
       await loadSession();
       routeByState();
     } catch (err) {
       if (err.status === 404) showError("No encontramos esa cuenta. Revisa el usuario y el teléfono, o regístrate.");
       else showError(`No se pudo entrar: ${err.message}`);
-    }
-  });
-}
-
-/* ---------- pago ---------- */
-function bindPayment() {
-  $("form-payment").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    showError(null);
-    try {
-      await api("/request-plan", {
-        method: "POST",
-        body: {
-          payerName: $("pay-payerName").value.trim(),
-          cedula: $("pay-cedula").value.trim(),
-          amountBs: Number($("pay-amountBs").value),
-          reference: $("pay-reference").value.trim(),
-          bank: $("pay-bank").value.trim(),
-        },
-      });
-      await loadSession();
-      routeByState();
-      showError(null);
-    } catch (err) {
-      showError(`No se pudo cargar el pago: ${err.message}`);
     }
   });
 }
@@ -516,7 +401,7 @@ async function checkAdminStatus() {
   try {
     adminStatus = await api("/admin/status", { admin: true });
   } catch {
-    adminStatus = { pinSet: false, pendingPayments: 0 };
+    adminStatus = { pinSet: false };
   }
   if (adminStatus.pinSet) {
     show($("form-admin-pin")); hide($("form-admin-setpin"));
@@ -529,67 +414,17 @@ async function checkAdminStatus() {
 async function loadDashboard() {
   try {
     const dash = await api("/admin/dashboard", { admin: true });
-    const banner = $("admin-pending-banner");
-    const n = dash.payments?.length || 0;
-    if (n > 0) {
-      banner.textContent = `Tienes ${n} pago(s) nuevo(s) por confirmar.`;
-      show(banner);
-    } else hide(banner);
-
-    const payWrap = $("admin-payments");
-    payWrap.innerHTML = "";
-    if (!n) payWrap.innerHTML = '<p class="empty">No hay pagos por confirmar.</p>';
-    for (const p of dash.payments || []) {
-      const div = document.createElement("div");
-      div.className = "item";
-      div.innerHTML = `
-        <div class="row"><strong>${esc(p.clientUsername || "")}</strong><span>${esc(p.clientPhone || "")}</span></div>
-        <div>Quien paga: ${esc(p.payerName || "")} · Cédula: ${esc(p.cedula || "")}</div>
-        <div>Monto: ${esc(String(p.amountBs ?? ""))} Bs · Banco: ${esc(p.bank || "")}</div>
-        <div>Referencia: <strong>${esc(p.reference || "")}</strong> · ${esc(fmtDate(p.createdAt))}</div>`;
-      const actions = document.createElement("div");
-      actions.className = "actions";
-      const ok = document.createElement("button");
-      ok.type = "button"; ok.className = "btn small primary"; ok.textContent = "Confirmar pago";
-      ok.addEventListener("click", () => decidePayment(p.id, "confirm"));
-      const no = document.createElement("button");
-      no.type = "button"; no.className = "btn small danger"; no.textContent = "No llegó";
-      no.addEventListener("click", () => decidePayment(p.id, "reject"));
-      actions.append(ok, no);
-      div.appendChild(actions);
-      payWrap.appendChild(div);
-    }
-
     const clWrap = $("admin-clients");
     clWrap.innerHTML = "";
     const clients = dash.clients || [];
     if (!clients.length) clWrap.innerHTML = '<p class="empty">No hay clientes todavía.</p>';
     for (const c of clients) {
-      const active = c.state === "active";
       const div = document.createElement("div");
       div.className = "item";
       div.innerHTML = `
         <div class="row"><strong>${esc(c.username)}</strong><span>${esc(c.phone)}</span></div>
-        <div><span class="badge ${active ? "active" : "expired"}">${esc(STATE_LABEL[c.state] || c.state)}</span></div>
-        <div>Plan desde el ${esc(fmtDate(c.planStartsAt))} · Activo hasta el ${esc(fmtDate(c.planEndsAt))}</div>
-        <div class="muted">Consultas hoy: ${esc(String(c.consultationsToday ?? 0))} · últimas 48 h: ${esc(String(c.consultations48h ?? 0))}${c.bank ? ` · Banco: ${esc(c.bank)}` : ""}${c.reference ? ` · Ref: ${esc(c.reference)}` : ""}</div>`;
-      const actions = document.createElement("div");
-      actions.className = "actions";
-      const toggle = document.createElement("button");
-      toggle.type = "button"; toggle.className = "btn small";
-      toggle.textContent = active ? "Desactivar" : "Activar";
-      toggle.addEventListener("click", () => setActive(c.id, !active));
-      actions.appendChild(toggle);
-      div.appendChild(actions);
+        <div class="muted">Registrado el ${esc(fmtDate(c.createdAt))} · Consultas hoy: ${esc(String(c.consultationsToday ?? 0))} · últimas 48 h: ${esc(String(c.consultations48h ?? 0))}</div>`;
       clWrap.appendChild(div);
-    }
-
-    // Datos de pago móvil actuales en el formulario.
-    const st = await api("/admin/status", { admin: true });
-    if (st.pagoMovil) {
-      $("adm-pm-bank").value = st.pagoMovil.bank || "";
-      $("adm-pm-phone").value = st.pagoMovil.phone || "";
-      $("adm-pm-cedula").value = st.pagoMovil.cedula || "";
     }
   } catch (e) {
     // Token viejo (el servidor se reinició y lo olvidó): volver al PIN para entrar de nuevo.
@@ -602,25 +437,6 @@ async function loadDashboard() {
       return;
     }
     showError(`No se pudo cargar el panel: ${e.message}`);
-  }
-}
-
-async function decidePayment(paymentId, decision) {
-  try {
-    const res = await api("/admin/decide", { method: "POST", admin: true, body: { paymentId, decision } });
-    if (res && res.message) showError(null);
-    await loadDashboard();
-  } catch (e) {
-    showError(`No se pudo decidir el pago: ${e.message}`);
-  }
-}
-
-async function setActive(clientId, active) {
-  try {
-    await api("/admin/set-active", { method: "POST", admin: true, body: { clientId, active } });
-    await loadDashboard();
-  } catch (e) {
-    showError(`No se pudo cambiar el estado: ${e.message}`);
   }
 }
 
@@ -669,8 +485,6 @@ function bindAdmin() {
         body: {
           username: $("adm-reg-username").value.trim(),
           phone: $("adm-reg-phone").value.trim(),
-          bank: $("adm-reg-bank").value.trim(),
-          reference: $("adm-reg-reference").value.trim(),
         },
       });
       e.target.reset();
@@ -678,23 +492,6 @@ function bindAdmin() {
       await loadDashboard();
     } catch (err) {
       showError(`No se pudo registrar al cliente: ${err.message}`);
-    }
-  });
-  $("form-admin-pagomovil").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    showError(null);
-    try {
-      await api("/admin/save-pago-movil", {
-        method: "POST", admin: true,
-        body: {
-          bank: $("adm-pm-bank").value.trim(),
-          phone: $("adm-pm-phone").value.trim(),
-          cedula: $("adm-pm-cedula").value.trim(),
-        },
-      });
-      await loadDashboard();
-    } catch (err) {
-      showError(`No se pudieron guardar los datos: ${err.message}`);
     }
   });
   $("btn-export").addEventListener("click", async () => {
@@ -748,7 +545,6 @@ async function init() {
     if (el) el.addEventListener("input", saveMoto);
   }
   bindAuth();
-  bindPayment();
   bindAdmin();
 
   $("form-ask").addEventListener("submit", (e) => {
@@ -780,14 +576,6 @@ async function init() {
     $("chat-log").innerHTML = "";
     routeByState();
   });
-  $("btn-goto-payment").addEventListener("click", () => { showView("view-payment"); renderPayment(); });
-  $("btn-goto-payment-2").addEventListener("click", () => { showView("view-payment"); renderPayment(); });
-
-  // Aviso de modo stub desde /api/health (sin bloquear si el backend no responde).
-  try {
-    const health = await api("/health");
-    if (health.stub) setStubBanner(true);
-  } catch { /* el backend aún no está arriba; se sabrá al usar la app */ }
 
   if (location.hash === "#admin") {
     await openAdmin();
