@@ -146,18 +146,6 @@ function renderChatStatus() {
   const badge = $("chat-state");
   badge.textContent = "Activo";
   badge.className = "badge active";
-  const plan = session?.plan || {};
-  const limit = typeof plan.dailyLimit === "number" ? plan.dailyLimit : 10;
-  $("chat-plan").textContent = `${limit} preguntas al día`;
-  const remaining = plan.remainingToday;
-  const daysEl = $("chat-days");
-  if (typeof remaining === "number") {
-    daysEl.textContent = remaining > 0 ? `Te quedan ${remaining} hoy` : "Límite de hoy alcanzado";
-    daysEl.className = "badge " + (remaining > 0 ? "ok" : "out");
-  } else {
-    daysEl.textContent = "";
-    daysEl.className = "badge";
-  }
 }
 
 async function refreshSessionSilently() {

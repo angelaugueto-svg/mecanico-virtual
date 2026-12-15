@@ -245,7 +245,7 @@ router.post('/ask', authClient, async (req: AuthedRequest, res: Response) => {
       res.json({
         greeting: false,
         answer:
-          `Ya llegaste al límite de hoy: ${DAILY_QUESTION_LIMIT} preguntas por persona al día. ` +
+          'Ya llegaste al límite de preguntas de hoy. ' +
           'Mañana puedes seguir preguntando. Si es urgente, escríbenos por WhatsApp al 0422-720-1274.',
         causes: [],
         parts: [],
