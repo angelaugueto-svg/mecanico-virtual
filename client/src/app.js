@@ -144,11 +144,11 @@ function renderChatStatus() {
   const c = session?.client || {};
   $("chat-user").textContent = c.username ? `@${c.username} · ${c.phone || ""}` : "—";
   const badge = $("chat-state");
-  badge.textContent = "Plan gratis";
+  badge.textContent = "Activo";
   badge.className = "badge active";
   const plan = session?.plan || {};
   const limit = typeof plan.dailyLimit === "number" ? plan.dailyLimit : 10;
-  $("chat-plan").textContent = `${limit} preguntas gratis al día`;
+  $("chat-plan").textContent = `${limit} preguntas al día`;
   const remaining = plan.remainingToday;
   const daysEl = $("chat-days");
   if (typeof remaining === "number") {

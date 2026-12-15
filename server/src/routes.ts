@@ -151,8 +151,8 @@ router.post('/register', async (req: Request, res: Response) => {
     .returning();
   const token = await createSession(client.id);
   await sendStoreMail(
-    'Nuevo registro gratis — Mecánico Virtual',
-    `Se registró un nuevo cliente en el Mecánico Virtual (plan gratis).\n\nUsuario: ${username}\nTeléfono: ${formatPhone(phone)}`,
+    'Nuevo registro — Mecánico Virtual',
+    `Se registró un nuevo cliente en el Mecánico Virtual.\n\nUsuario: ${username}\nTeléfono: ${formatPhone(phone)}`,
   );
   res.json({
     token,
@@ -245,7 +245,7 @@ router.post('/ask', authClient, async (req: AuthedRequest, res: Response) => {
       res.json({
         greeting: false,
         answer:
-          `Ya llegaste al límite de hoy: ${DAILY_QUESTION_LIMIT} preguntas gratis por persona al día. ` +
+          `Ya llegaste al límite de hoy: ${DAILY_QUESTION_LIMIT} preguntas por persona al día. ` +
           'Mañana puedes seguir preguntando. Si es urgente, escríbenos por WhatsApp al 0422-720-1274.',
         causes: [],
         parts: [],
