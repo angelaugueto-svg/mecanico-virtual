@@ -9,6 +9,9 @@
   <link rel="apple-touch-icon" href="./icono.png">
   <meta name="apple-mobile-web-app-title" content="Mecánico Virtual">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -192,5 +195,10 @@
   </footer>
 
   <script src="./app.js" type="module"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(function () {});
+    }
+  </script>
 </body>
 </html>
